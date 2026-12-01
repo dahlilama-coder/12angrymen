@@ -346,6 +346,16 @@
     nav.tabs { gap:4px; padding-left:12px; padding-right:12px; }
     nav.tabs button { padding:8px 7px; font-size:0.72rem; }
   }
+  @media (max-width:640px) {
+    #alltimeTable th, #alltimeTable td { padding-left:5px; padding-right:5px; font-size:0.8rem; }
+    #alltimeTable th:first-child, #alltimeTable td:first-child { padding-left:12px; }
+    #alltimeTable th:last-child, #alltimeTable td:last-child { padding-right:12px; }
+  }
+  @media (max-width:380px) {
+    #alltimeTable th, #alltimeTable td { padding-left:4px; padding-right:4px; font-size:0.76rem; }
+    #alltimeTable th:first-child, #alltimeTable td:first-child { padding-left:10px; }
+    #alltimeTable th:last-child, #alltimeTable td:last-child { padding-right:10px; }
+  }
 </style>
 </head>
 <body>
@@ -452,7 +462,7 @@
       <div class="panel-head">
         <div class="titles">
           <h2>All-Time Leaderboard</h2>
-          <p>Career totals, 2023–2025</p>
+          <p id="alltimeSub">Career totals, 2023–2025</p>
         </div>
       </div>
       <div class="panel-body">
@@ -466,7 +476,7 @@
             <tbody></tbody>
           </table>
         </div>
-        <p class="note">Regular-season totals across 2023–2025 (completed seasons). 2026 is still in progress.</p>
+        <p class="note" id="alltimeNote">Regular-season totals across 2023–2025 (completed seasons). 2026 is still in progress.</p>
       </div>
     </div>
   </section>
@@ -792,10 +802,25 @@ function renderStandings(){
 renderStandings();
 
 // ---------- All-time tab ----------
-(function(){
-  const entries = Object.entries(DATA.alltime).map(([m,v]) => ({manager:m, ...v}));
+function renderAlltime(){
+  // Completed seasons (DATA.alltime) plus the current season's regular-season results so far.
+  const cur = DATA.seasons[DATA.seasons.length-1];
+  const live = !DATA.completed_seasons.includes(cur);
+  const tot = {};
+  Object.entries(DATA.alltime).forEach(([m,v]) => tot[m] = {manager:m, wins:v.wins, losses:v.losses, ties:v.ties||0, pf:v.pf, champs:v.champs||0});
+  if (live) DATA.league[cur].forEach(r => {
+    const t = tot[r.manager] || (tot[r.manager] = {manager:r.manager, wins:0, losses:0, ties:0, pf:0, champs:0});
+    t.wins += r.wins; t.losses += r.losses; t.ties += r.ties||0; t.pf += r.pf;
+  });
+  const entries = Object.values(tot);
   entries.sort((a,b) => b.wins - a.wins || b.pf - a.pf);
   const tbody = document.querySelector('#alltimeTable tbody');
+  tbody.innerHTML = '';
+  const first = DATA.seasons[0];
+  document.getElementById('alltimeSub').textContent = live ? `Career totals, ${first}–${cur} · ${cur} in progress` : `Career totals, ${first}–${cur}`;
+  document.getElementById('alltimeNote').textContent = live
+    ? `Regular-season totals from ${first} through ${cur} so far${LIVE_INFO ? ' (through Week ' + LIVE_INFO.weeks + ', live from Sleeper)' : ''}. ${cur} records include the weekly league-median game, so each week counts as two results. 🏆 counts titles won.`
+    : `Regular-season totals across ${first}–${cur}. 🏆 counts titles won.`;
   entries.forEach((r,i) => {
     const g = r.wins + r.losses + r.ties;
     const pct = g ? ((r.wins/g)*100).toFixed(1) : '0.0';
@@ -805,7 +830,8 @@ renderStandings();
       <td class="num">${fmt(r.pf)}</td><td class="num">${r.champs || ''}</td>`;
     tbody.appendChild(tr);
   });
-})();
+}
+renderAlltime();
 
 // ---------- Superlatives tab ----------
 (function(){
@@ -1327,7 +1353,7 @@ async function loadLive(){
   MANAGERS.splice(0, MANAGERS.length, ...out.MANAGERS);
   FUTURES.splice(0, FUTURES.length, ...out.FUTURES);
   LIVE_INFO = {weeks: Math.min(done, 14)};
-  renderStandings(); renderManagers(); renderRecords(); renderFutures();
+  renderStandings(); renderManagers(); renderRecords(); renderFutures(); renderAlltime();
 }
 loadWeekly().catch(() => {}).then(() => loadLive()).catch(() => {});
 </script>
