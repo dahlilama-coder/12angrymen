@@ -1304,6 +1304,32 @@ function computeLive(DATA, DRAFTS, HIST, rows, games26, wb26, FUT_OLD){
     const o = old[x.m] || {};
     return {m:x.m, odds:'+' + com(american(e/et)), case: o.case || '', rec:x.rec, line: o.line != null ? o.line : 14.5};
   });
+  // Once the playoff bracket is set, only playoff teams get odds: title chances from this season's
+  // regular-season scoring (mean and spread) played through the actual bracket. Everyone else is out.
+  const bk = (wb26 || []).map(([r, m, t1, t2, w, l, p, f1, f2]) => ({r, m, t1, t2, w, p, f1, f2}));
+  const inBk = new Set(bk.flatMap(b => [b.t1, b.t2]).filter(Boolean));
+  if (inBk.size) {
+    const sc = {}; games26.filter(g => g[1] < PWS).forEach(g => { (sc[g[2]] = sc[g[2]] || []).push(g[3]); (sc[g[4]] = sc[g[4]] || []).push(g[5]); });
+    const ms = {}; Object.entries(sc).forEach(([k, v]) => { const mu = v.reduce((a,b) => a+b, 0)/v.length; ms[k] = [mu, Math.sqrt(v.reduce((a,x) => a+(x-mu)**2, 0)/v.length)]; });
+    const phi = z => { const t = 1/(1+0.2316419*Math.abs(z)), d = 0.3989422804014327*Math.exp(-z*z/2);
+      const q = d*t*(0.31938153+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429)))); return z >= 0 ? 1-q : q; };
+    const pw = (a, b) => phi((ms[a][0]-ms[b][0]) / (Math.sqrt(ms[a][1]**2 + ms[b][1]**2) || 1));
+    const byM = {}; bk.forEach(b => byM[b.m] = b);
+    const memo = {};
+    const slot = (t, f) => t ? {[t]: 1} : (f && f.w != null) ? win(f.w) : {};
+    const win = k => { if (memo[k]) return memo[k]; const b = byM[k];
+      if (b.w) return memo[k] = {[b.w]: 1};
+      const A = slot(b.t1, b.f1), B = slot(b.t2, b.f2), out = {};
+      for (const [a, x] of Object.entries(A)) for (const [c, y] of Object.entries(B)) { const q = pw(a, c); out[a] = (out[a]||0) + x*y*q; out[c] = (out[c]||0) + x*y*(1-q); }
+      return memo[k] = out; };
+    const fin = bk.filter(b => b.p === 1).sort((a,b) => b.r-a.r)[0];
+    if (fin) {
+      const P = win(fin.m);
+      const odd = m => { const q = P[m] || 0; return q >= 0.9999 ? 'Champion' : q <= 0 ? 'Eliminated' : (q >= 0.5 ? '-' + com(Math.max(100, Math.round(q/(1-q)*100/10)*10)) : '+' + com(american(q))); };
+      futs.forEach(f => f.odds = odd(f.m));
+      futs.sort((a, b) => (P[b.m]||0) - (P[a.m]||0) || rows.findIndex(r => r.manager === a.m) - rows.findIndex(r => r.manager === b.m));
+    }
+  }
   return {RECORDS: recs, MANAGERS: mgrs, FUTURES: futs};
 }
 
@@ -1345,7 +1371,20 @@ async function loadLive(){
   let wb26 = null;
   if (done >= 14) {
     const br = await j(A + '/winners_bracket').catch(() => []);
-    wb26 = br.map(b => [b.r, b.m, own[b.t1] || null, own[b.t2] || null, own[b.w] || null, own[b.l] || null, b.p == null ? null : b.p]);
+    wb26 = br.map(b => [b.r, b.m, own[b.t1] || null, own[b.t2] || null, own[b.w] || null, own[b.l] || null, b.p == null ? null : b.p, b.t1_from || null, b.t2_from || null]);
+    // Sleeper can be slow to mark bracket winners. Once a playoff week is over (Tuesday 10:00 UTC,
+    // after Monday night), use that week's final scores for any game it hasn't marked yet.
+    const weekOver = w => Date.now() >= Date.UTC(2026, 8, 15, 10) + (w - 1) * 7 * 864e5;
+    const byM = {}; wb26.forEach(b => byM[b[1]] = b);
+    const from = f => { const b = f && byM[f.w != null ? f.w : f.l]; return b ? (f.w != null ? b[4] : b[5]) : null; };
+    wb26.slice().sort((a, b) => a[0] - b[0]).forEach(b => {
+      b[2] = b[2] || from(b[7]); b[3] = b[3] || from(b[8]);
+      const w = 14 + b[0];
+      if (b[4] || !b[2] || !b[3] || !weekOver(w)) return;
+      const g = games26.find(g => g[1] === w && ((g[2] === b[2] && g[4] === b[3]) || (g[2] === b[3] && g[4] === b[2])));
+      if (!g || !g[3] || !g[5] || g[3] === g[5]) return;
+      [b[4], b[5]] = g[3] > g[5] ? [g[2], g[4]] : [g[4], g[2]];
+    });
   }
   const out = computeLive(DATA, DRAFTS, HIST, rows, games26, wb26, FUTURES);
   DATA.league[cur] = rows;
